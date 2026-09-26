@@ -1,5 +1,10 @@
 # data
 data/
+<<<<<<< HEAD
+=======
+parquet/
+spark-tmp/
+>>>>>>> 829f1d3 (update gitignore)
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
