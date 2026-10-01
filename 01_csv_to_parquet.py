@@ -41,13 +41,14 @@ for file in files:
         StructField("SEQN", IntegerType(), False), # participant id
         StructField("PAXDAYM", IntegerType(), False), # day num within week
         StructField("PAXDAYWM", IntegerType(), False), # day of week
-        ] + [StructField(f"min_{i:04d}", DoubleType(), True) for i in range (1, 1441)] # one column per min, can be null if collection/preprocessing error
+        ] + [StructField(f"min_{i:04d}", file["min_type"], True) for i in range (1, 1441)] # one column per min, can be null if collection/preprocessing error
 
     schema = StructType(fields)
 
     # reading CSV (https://spark.apache.org/docs/latest/api/python/reference/pyspark.sql/api/pyspark.sql.SparkSession.read.html)
     df = (spark.read 
         .option("header", True)
+        .option("nullValue", "NA")
         .schema(schema)
         .csv(f"{DATA_DIR}/{file['csv']}")
         )
