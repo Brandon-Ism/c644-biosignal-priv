@@ -45,8 +45,8 @@ joined = (movement.join(wearstate, on=keys, how="inner").join(flags, on=keys, ho
 # First cleanse: mask untrustworthy minutes
 # we null the movement value if the minute failed to collecte correctly (a true flag) or isn't real activity (wearstate 3 means non-wear; 4 is unknown). 
 # sleep (2) is left alone
-clean = joined.withColumn("movement", 
-                           F.when( (F.col("flag") == True | (F.col("wearstate").isin(3,4)) ), 
+clean = joined.withColumn("movement",
+                           F.when( (F.col("flag") == True) | (F.col("wearstate").isin(3, 4)),
                            None).otherwise(F.col("movement"))
 )
 
