@@ -3,20 +3,16 @@
 # last 3 as the "probe" (anonymous trace to match back). Halves never overlap.
 # Reads parquet_enriched; writes parquet_split with a new "role" column.
 
-from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 
-spark = (SparkSession.builder
-    .appName("split")
-    .master("local[*]")
-    .config("spark.driver.memory", "8g")
-    .config("spark.local.dir", "/home/coder/biosig-priv/spark-tmp")
-    .getOrCreate())
-spark.sparkContext.setLogLevel("WARN")
+import biosig_run as cfg  # BIOSIG_RUN=sample (default) or full; see biosig_run.py
 
-ENRICHED_DIR = "file:///home/coder/biosig-priv/data/parquet_enriched"
-OUT_DIR      = "file:///home/coder/biosig-priv/data/parquet_split"
+spark = cfg.spark_session("split", memory=("8g", "16g"), partitions=(None, 600))
+
+ENRICHED_DIR = cfg.out("parquet_enriched")
+OUT_DIR      = cfg.out("parquet_split")
+cfg.fresh(OUT_DIR)
 
 enriched = spark.read.parquet(ENRICHED_DIR)
 
@@ -67,5 +63,11 @@ leak = (out.select("SEQN", "PAXDAYM", "role").distinct()
     .groupBy("SEQN", "PAXDAYM").agg(F.countDistinct("role").alias("n_roles"))
     .filter(F.col("n_roles") > 1).count())
 print("Days assigned to both roles (should be 0):", leak)
+
+participants_enriched = enriched.select("SEQN").distinct().count()
+print("Participants before the 6-day requirement:", participants_enriched)
+cfg.record(participants_before_split=participants_enriched, participants_retained=n_people,
+    participants_dropped_lt6_days=participants_enriched - n_people,
+    split_minute_rows=out.count(), days_assigned_to_both_roles=leak)
 
 spark.stop()

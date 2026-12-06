@@ -1,0 +1,75 @@
+{
+  "entries": [
+    {
+      "number": 1,
+      "file": "01_pipeline.png",
+      "caption": "Processing steps of the pipeline, in order. Each box names the stage and the main PySpark tool used; all stages run on local Spark with Parquet between stages.",
+      "source": "pipeline scripts 01 to 14",
+      "key_number": "none (diagram)"
+    },
+    {
+      "number": 2,
+      "file": "02_attrition.png",
+      "caption": "Attrition from ingest to the final analysis set. 69.2% of participant-days pass the 600 valid wake minute rule, and 11,729 participants keep at least six valid days. Percentages are relative to the first bar in each panel.",
+      "source": "results_full/pipeline_stats.json",
+      "key_number": "final N = 11,729"
+    },
+    {
+      "number": 3,
+      "file": "03_valid_wake_minutes.png",
+      "caption": "Distribution of valid wake minutes over all 130,186 ingested participant-days, recomputed from the full grids with the cleanse rules. Days below 600 minutes (gray) are dropped; 90,084 days are kept (blue).",
+      "source": "data/parquet grids via figures/cache/day_summary.parquet",
+      "key_number": "40,102 days dropped (30.8%)"
+    },
+    {
+      "number": 4,
+      "file": "04_minute_composition.png",
+      "caption": "Share of minutes in each wear category, for all ingested days and for kept days. Flagged minutes count as flagged whatever their wear label; non-wear, unknown and flagged minutes have movement masked. Flagged minutes are too rare to see (0.19% of all ingested minutes).",
+      "source": "data/parquet grids via figures/cache/day_summary.parquet",
+      "key_number": "wake share on kept days = 62.5%"
+    },
+    {
+      "number": 5,
+      "file": "05_age_gender.png",
+      "caption": "Final analysis set (11,729 participants) by the fixed age bands used in the controls and by recorded gender.",
+      "source": "data/parquet_features_raw_full",
+      "key_number": "largest group: 60-80 Female (1,356)"
+    },
+    {
+      "number": 6,
+      "file": "06_population_heatmap.png",
+      "caption": "Mean movement in each clock hour over all kept days for 100 randomly chosen participants of the final set (11,729), one row each, sorted by the hour of peak movement. Light gray cells are hours with no unmasked minutes.",
+      "source": "data/parquet grids via figures/cache/participant_hour.parquet",
+      "key_number": "100 participants shown"
+    },
+    {
+      "number": 6.1,
+      "file": "06_population_heatmap_300.png",
+      "caption": "Mean movement in each clock hour over all kept days for 300 randomly chosen participants of the final set (11,729), one row each, sorted by the hour of peak movement. Light gray cells are hours with no unmasked minutes.",
+      "source": "data/parquet grids via figures/cache/participant_hour.parquet",
+      "key_number": "300 participants shown"
+    },
+    {
+      "number": 7,
+      "file": "07_example_traces.png",
+      "caption": "Minute-level movement for one kept day of four participants from the final set, chosen by a fixed hash of the ID. Gray bands are sleep-labelled minutes; gaps are masked or missing minutes (for example, a recording that starts at midday).",
+      "source": "data/parquet grids via figures/cache/traces.parquet",
+      "key_number": "4 participants, 1,440 minutes each"
+    },
+    {
+      "number": 8,
+      "file": "08_profile_by_age.png",
+      "caption": "Mean movement in each 15-minute clock bin, averaged within age band. Each participant contributes the mean of their gallery and probe halves (raw Stage 6 diurnal features).",
+      "source": "data/parquet_features_raw_full",
+      "key_number": "peak bin 03-11: 12.12 h, 60-80: 12.12 h"
+    },
+    {
+      "number": 9,
+      "file": "09_weekday_weekend.png",
+      "caption": "Mean movement by clock hour over kept days of the final set, split by day of week (NHANES PAXDAYWM: 1 = Sunday, 7 = Saturday). Hourly means are weighted by the number of unmasked minutes.",
+      "source": "data/parquet grids via figures/cache/weekday_hour.parquet",
+      "key_number": "largest weekend minus weekday gap at hour 7: -0.302"
+    }
+  ],
+  "skipped": []
+}

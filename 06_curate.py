@@ -2,20 +2,16 @@
 # attach each participant's NHANES cycle and write the cleaneddata partitioned by cycle
 # reads subject-info.csv for the cycle field
 
-from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
-spark = (SparkSession.builder
-    .appName("curate")
-    .master("local[*]")
-    .config("spark.driver.memory", "40g")
-    .config("spark.local.dir", "/home/coder/biosig-priv/spark-tmp")
-    .getOrCreate())
-spark.sparkContext.setLogLevel("WARN")
+import biosig_run as cfg  # BIOSIG_RUN=sample (default) or full; see biosig_run.py
 
-DATA_DIR  = "file:///home/coder/biosig-priv/data"
-CLEAN_DIR = "file:///home/coder/biosig-priv/data/parquet_clean"
-OUT_DIR   = "file:///home/coder/biosig-priv/data/parquet_curated"
+spark = cfg.spark_session("curate", memory=("40g", "16g"), partitions=(None, 600))
+
+DATA_DIR  = cfg.DATA_DIR
+CLEAN_DIR = cfg.out("parquet_clean")
+OUT_DIR   = cfg.out("parquet_curated")
+cfg.fresh(OUT_DIR)
 
 ###
 
@@ -49,6 +45,9 @@ print("Wrote curated data, partitioned by cycle.")
 # confirm the partitioning and row balance 
 check = spark.read.parquet(OUT_DIR)
 print("Rows per cycle:")
-check.groupBy("cycle").count().orderBy("cycle").show()
+per_cycle = check.groupBy("cycle").count().orderBy("cycle")
+per_cycle.show()
+cfg.record(curated_minute_rows={str(r["cycle"]): r["count"] for r in per_cycle.collect()},
+    participants_curated=check.select("SEQN").distinct().count())
 
 spark.stop()

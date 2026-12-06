@@ -1,0 +1,26 @@
+{
+  "entries": [
+    {
+      "number": 29,
+      "file": "29_streaming_cumulative.png",
+      "caption": "Running total of probes matched by the Structured Streaming job, using the processing time of each micro-batch. Probe files are dropped into the landing folder 100 at a time.",
+      "source": "results_full/streaming_per_batch.csv, results_full/streaming_summary.json",
+      "key_number": "11,729 probes in 5.5 minutes"
+    },
+    {
+      "number": 30,
+      "file": "30_streaming_batches.png",
+      "caption": "Number of probes in each micro-batch (top) and the gap between consecutive batch processing times (bottom). The trigger interval and file drop interval are both 2 seconds.",
+      "source": "results_full/streaming_per_batch.csv",
+      "key_number": "118 batches, max 100 probes, median gap 2.8 s"
+    },
+    {
+      "number": 31,
+      "file": "31_streaming_running_accuracy.png",
+      "caption": "Cumulative rank-1 accuracy of the streamed matches after each micro-batch. It converges exactly to the batch result: 0 of 11,729 probes differ from Stage 7.",
+      "source": "data/stream_demo_full/match_results, results_full/streaming_summary.json",
+      "key_number": "final streaming 2.94% = batch 2.94%"
+    }
+  ],
+  "skipped": []
+}

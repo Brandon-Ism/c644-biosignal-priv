@@ -1,0 +1,54 @@
+{
+  "entries": [
+    {
+      "number": 10,
+      "file": "10_accuracy_vs_chance.png",
+      "caption": "Share of the 11,729 probes whose true gallery entry is the nearest (rank-1) or among the five nearest (rank-5) by Euclidean distance on 113 standardized features. Dashed lines show chance (1/N and 5/N). A log-scale version is 10_accuracy_vs_chance_log.png.",
+      "source": "results_full/match_summary.csv",
+      "key_number": "rank-1 2.94% vs chance 0.0085%; rank-5 7.08%"
+    },
+    {
+      "number": 11,
+      "file": "11_sample_vs_full.png",
+      "caption": "Rank-1 accuracy (left) and the same accuracy divided by chance (right) for the sample and the full population. Raw accuracy falls as the gallery grows, while accuracy relative to chance rises.",
+      "source": "data/parquet_match_results (sample), results_full/match_summary.csv",
+      "key_number": "154x chance (sample) vs 345x (full)"
+    },
+    {
+      "number": 12,
+      "file": "12_cmc_curve.png",
+      "caption": "Share of probes whose true gallery entry is within the k nearest candidates, against the chance line k/N. 12_cmc_curve_log.png shows k up to N = 11,729 on a log axis.",
+      "source": "results_full/per_probe_matches.csv",
+      "key_number": "top 10: 9.72%, top 100: 26.17% (chance 0.85%); median rank 524"
+    },
+    {
+      "number": 13,
+      "file": "13_rank_histogram.png",
+      "caption": "Histogram of the rank of each probe's true gallery entry, on log-spaced bins. The dashed line is the count expected if ranks were uniform (no identifying signal).",
+      "source": "results_full/per_probe_matches.csv",
+      "key_number": "1,140 probes (9.72%) rank their true match in the top 10"
+    },
+    {
+      "number": 14,
+      "file": "14_confidence_ratio.png",
+      "caption": "Distribution of d1/d2 (distance to the nearest gallery entry over distance to the second nearest) for correct and incorrect top matches, as densities. 14_confidence_ratio_box.png shows the same as box plots.",
+      "source": "results_full/per_probe_matches.csv",
+      "key_number": "median ratio 0.948 (correct) vs 0.974 (incorrect)"
+    },
+    {
+      "number": 15,
+      "file": "15_accuracy_vs_coverage.png",
+      "caption": "Probes sorted by d1/d2 from most to least confident; the curve gives rank-1 accuracy among the kept fraction. An attacker who acts only on confident matches is right far more often than average.",
+      "source": "results_full/per_probe_matches.csv",
+      "key_number": "most confident 1% (118 probes): 33.90% correct"
+    },
+    {
+      "number": 16,
+      "file": "16_gallery_vs_probe_profiles.png",
+      "caption": "Raw diurnal features (mean movement per 15-minute bin) for the gallery and probe halves of the most confidently correct probe (left) and the median-rank incorrect probe (right). Only the 96 diurnal features are drawn; matching also uses 17 activity and sleep features.",
+      "source": "data/parquet_features_raw_full, results_full/per_probe_matches.csv",
+      "key_number": "left d1/d2 = 0.540; right true rank = 570"
+    }
+  ],
+  "skipped": []
+}

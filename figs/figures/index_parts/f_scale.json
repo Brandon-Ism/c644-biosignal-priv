@@ -1,0 +1,26 @@
+{
+  "entries": [
+    {
+      "number": 32,
+      "file": "32_stage_runtimes.png",
+      "caption": "Wall-clock time per stage from the START, END and FAILED lines of the two full-run logs. The gray bar is the first 13_mllib attempt, which ran out of disk in the LSH join; the stage was fixed and resumed.",
+      "source": "logs/full_run_20261128_073721.log, logs/full_run_resume13_20261128_082708.log",
+      "key_number": "successful stages total 37.0 min; longest 12_controls (17.7 min)"
+    },
+    {
+      "number": 33,
+      "file": "33_rows_per_stage.png",
+      "caption": "Row counts recorded by the pipeline at each stage, on a log scale: minute-level tables (raw grids, clean, split), then participant-level tables (days, feature rows, matched probes).",
+      "source": "results_full/pipeline_stats.json",
+      "key_number": "187,467,840 raw minute-rows down to 11,729 matched probes"
+    },
+    {
+      "number": 34,
+      "file": "34_sample_vs_full_table.png",
+      "caption": "Headline numbers for the 3,000-participant sample run and the full-population run side by side. The same table is in tables/sample_vs_full.md.",
+      "source": "data/parquet_match_results, csv_controls, csv_mllib, stream_demo (sample); results_full (full)",
+      "key_number": "rank-1 6.40% vs 2.94%; times chance 154 vs 345"
+    }
+  ],
+  "skipped": []
+}

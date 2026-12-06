@@ -2,22 +2,21 @@
 # Euclidean distance on the 113 standardized features from Stage 6.
 # Reads parquet_features; writes one row per probe to parquet_match_results.
 
-from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 
-spark = (SparkSession.builder
-    .appName("match")
-    .master("local[*]")
-    .config("spark.driver.memory", "8g")
-    .config("spark.local.dir", "/home/coder/biosig-priv/spark-tmp")
-    .config("spark.sql.shuffle.partitions", "32")
-    .getOrCreate())
-spark.sparkContext.setLogLevel("WARN")
+import biosig_run as cfg  # BIOSIG_RUN=sample (default) or full; see biosig_run.py
 
-FEATURE_DIR = "file:///home/coder/biosig-priv/data/parquet_features"
-SPLIT_DIR   = "file:///home/coder/biosig-priv/data/parquet_split"
-OUT_DIR     = "file:///home/coder/biosig-priv/data/parquet_match_results"
+spark = cfg.spark_session("match", memory=("8g", "24g"), partitions=("32", "200"))
+
+FEATURE_DIR = cfg.out("parquet_features")
+SPLIT_DIR   = cfg.out("parquet_split")
+OUT_DIR     = cfg.out("parquet_match_results")
+cfg.fresh(OUT_DIR)
+# Probe partitions for the crossJoin. Each holds ~n_probe/PROBE_PARTITIONS probes x n_gallery pairs,
+# which the per-probe ranking sorts within the task (no further shuffle).
+PROBE_PARTITIONS = cfg.pick(32, 128)
+MATCH_METHOD = "exact_1nn"
 
 features = spark.read.parquet(FEATURE_DIR)
 
@@ -49,8 +48,8 @@ gallery = features.filter(F.col("role") == "gallery")
 probe = features.filter(F.col("role") == "probe")
 n_gallery = gallery.count()
 n_probe = probe.count()
-if n_gallery != 2407 or n_probe != 2407:
-    raise ValueError(f"Expected 2407 rows per role; found {n_gallery} gallery and {n_probe} probe.")
+if n_gallery == 0 or n_gallery != n_probe:
+    raise ValueError(f"Expected equal, nonzero rows per role; found {n_gallery} gallery and {n_probe} probe.")
 missing_ids = probe.select("SEQN").join(gallery.select("SEQN"), on=["SEQN"], how="left_anti").count()
 if missing_ids:
     raise ValueError("Some probe participants have no true gallery entry.")
@@ -73,7 +72,7 @@ g = gallery.select(F.col("SEQN").alias("gallery_SEQN"),
     *[F.col(c).alias("g_" + c) for c in feature_cols])
 p = (probe.select(F.col("SEQN").alias("probe_SEQN"),
     *[F.col(c).alias("p_" + c) for c in feature_cols])
-    .repartition(32, "probe_SEQN").cache())
+    .repartition(PROBE_PARTITIONS, "probe_SEQN").cache())
 
 # Check task balance before the crossJoin. Each probe has n_gallery candidates.
 partition_counts = (p.select(F.spark_partition_id().alias("partition"))
@@ -144,7 +143,7 @@ metrics = results.agg(
     .write.mode("errorifexists").parquet(OUT_DIR))
 print("Wrote match results.")
 
-print("Probes evaluated (should be 2407):", n_results)
+print(f"Probes evaluated (should be {n_probe}):", n_results)
 print("Gallery participants:", n_gallery)
 print("Features used:", len(feature_cols))
 print("Rank-1 accuracy: {:.4%} ({}/{}) | chance: {:.4%}".format(
@@ -177,6 +176,20 @@ print("Confidence ratios by correct vs incorrect top match:")
 
 results.select("SEQN", "matched_SEQN", "correct", "rank", "d1", "d2",
     "confidence_ratio").orderBy("SEQN").show(5, truncate=False)
+
+# Report-ready exports: one headline row plus one row per probe
+summary = spark.createDataFrame([(float(metrics["rank1"]), float(metrics["rank5"]), 1 / n_gallery,
+    5 / n_gallery, n_results, n_gallery, int(metrics["n_correct"]), int(metrics["n_rank5"]),
+    int(metrics["n_ties"]), MATCH_METHOD)],
+    "rank1_accuracy double, rank5_accuracy double, chance double, rank5_chance double, "
+    "n_probes long, n_gallery long, n_correct long, n_rank5_correct long, n_nearest_ties long, method string")
+cfg.export_csv(summary, "match_summary")
+cfg.export_csv(results.select("SEQN", "matched_SEQN", "correct", "rank", "d1", "d2",
+    "confidence_ratio").orderBy("SEQN"), "per_probe_matches")
+cfg.record(method=MATCH_METHOD, n_probes=n_results, n_gallery=n_gallery,
+    candidate_pairs=n_probe * n_gallery, rank1_accuracy=metrics["rank1"],
+    rank5_accuracy=metrics["rank5"], n_correct=metrics["n_correct"], chance=1 / n_gallery,
+    probe_partitions=PROBE_PARTITIONS)
 
 results.unpersist()
 p.unpersist()

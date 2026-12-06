@@ -1,0 +1,47 @@
+{
+  "entries": [
+    {
+      "number": 17,
+      "file": "17_controls_summary.png",
+      "caption": "Rank-1 accuracy for the baseline, matching only within the same age band and gender, after shuffling the probe's minutes across its three days, and for three random 3 + 3 day splits (error bar: min to max). Dashed orange marks show each control's chance level; within-group chance is higher because each probe has fewer candidates.",
+      "source": "results_full/controls_overview.csv, results_full/controls_runs.csv",
+      "key_number": "baseline 2.94%, within group 7.14%, shuffled 0.051%"
+    },
+    {
+      "number": 18,
+      "file": "18_within_group_accuracy.png",
+      "caption": "Rank-1 accuracy when each probe is compared only with gallery entries of the same age band and gender; dashed marks show each group's chance (1 / group size). Pooled over gender, within-group accuracy goes from 4.5% at 03-11 to 11.1% at 60-80, rising with age except for a small dip at 18-29.",
+      "source": "results_full/controls_strata.csv",
+      "key_number": "highest: 60-80 Male 12.41%"
+    },
+    {
+      "number": 19,
+      "file": "19_times_chance_by_group.png",
+      "caption": "Within-group rank-1 accuracy divided by that group's chance level. Because chance is 1 / group size and every probe has its true match in its group, this equals the number of correct matches.",
+      "source": "results_full/controls_strata.csv",
+      "key_number": "highest: 60-80 Male 155x"
+    },
+    {
+      "number": 20,
+      "file": "20_unrestricted_vs_within.png",
+      "caption": "For the probes in each age-gender group, rank-1 accuracy against the whole gallery (gray) and against their own group only (blue). Restricting candidates to the right demographic group raises accuracy in every group.",
+      "source": "results_full/controls_strata.csv",
+      "key_number": "median within / unrestricted ratio 2.6"
+    },
+    {
+      "number": 21,
+      "file": "21_split_stability.png",
+      "caption": "The same six days per participant assigned to gallery and probe in four ways: chronologically (baseline) and by three seeded random 3 + 3 splits, each refitting imputation and scaling. Labels give accuracy and the number of correct matches.",
+      "source": "results_full/controls_runs.csv",
+      "key_number": "random splits 3.54% to 3.99% vs baseline 2.94%"
+    },
+    {
+      "number": 22,
+      "file": "22_shuffle_test.png",
+      "caption": "Shuffling each probe's minute records across its three days keeps every value but destroys timing. Gallery features and scaling are unchanged. Accuracy falls close to chance, so the signal is in when activity happens, not only in how much.",
+      "source": "results_full/controls_runs.csv",
+      "key_number": "2.94% to 0.051% (chance 0.0085%)"
+    }
+  ],
+  "skipped": []
+}

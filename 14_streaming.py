@@ -14,31 +14,29 @@ import shutil
 import time
 import uuid
 
-from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import StructType, StructField, IntegerType, StringType, DoubleType
 from pyspark.sql.window import Window
 
-spark = (SparkSession.builder
-    .appName("streaming")
-    .master("local[*]")
-    .config("spark.driver.memory", "20g")
-    .config("spark.local.dir", "/home/coder/biosig-priv/spark-tmp")
-    .config("spark.sql.shuffle.partitions", "8")
-    .getOrCreate())
-spark.sparkContext.setLogLevel("WARN")
+import biosig_run as cfg  # BIOSIG_RUN=sample (default) or full; see biosig_run.py
 
-FEATURE_DIR = "file:///home/coder/biosig-priv/data/parquet_features"
-MATCH_DIR = "file:///home/coder/biosig-priv/data/parquet_match_results"
-RUN_DIR = Path("/home/coder/biosig-priv/data/stream_demo")
+spark = cfg.spark_session("streaming", memory=("20g", "24g"), partitions=("8", "16"))
+
+FEATURE_DIR = cfg.out("parquet_features")
+MATCH_DIR = cfg.out("parquet_match_results")
+RUN_DIR = cfg.local(cfg.out("stream_demo"))
+# --fresh / BIOSIG_FRESH=1 on a suffixed run discards the old stream state and checkpoint.
+# Without it, rerunning resumes from the checkpoint as before.
+cfg.fresh(RUN_DIR.as_uri())
 PENDING_DIR = RUN_DIR / "pending"
 LANDING_DIR = RUN_DIR / "landing"
 OUT_DIR = RUN_DIR / "match_results"
 CHECKPOINT_DIR = RUN_DIR / "checkpoint"
 TEMP_DIR = RUN_DIR / "commit_tmp"
 SUMMARY_DIR = RUN_DIR / "summaries"
-FILES_PER_TRIGGER = 25
-FILES_PER_DROP = 25
+# The full cohort (~5x the sample) uses larger micro-batches to keep the batch count manageable.
+FILES_PER_TRIGGER = cfg.pick(25, 100)
+FILES_PER_DROP = cfg.pick(25, 100)
 DROP_INTERVAL_SECONDS = 2
 TRIGGER_INTERVAL = "2 seconds"
 
@@ -60,12 +58,14 @@ feature_cols = diurnal_cols + activity_cols + sleep_cols
 
 features = spark.read.parquet(FEATURE_DIR).select("SEQN", "role", *feature_cols).cache()
 counts = {r["role"]: r["count"] for r in features.groupBy("role").count().collect()}
+# Cohort size comes from the Stage 6 output (2,407 for the sample).
+N = features.select("SEQN").distinct().count()
 duplicates = features.groupBy("SEQN", "role").count().filter(F.col("count") != 1).count()
 invalid = features.select(F.greatest(*[
     (F.col(c).isNull() | F.isnan(c) | (F.abs(F.col(c)) == float("inf"))).cast("int")
     for c in feature_cols]).alias("invalid")).filter(F.col("invalid") == 1).count()
-if counts != {"gallery": 2407, "probe": 2407} or duplicates or invalid:
-    raise ValueError("Expected 2407 finite feature rows per role, without duplicate keys.")
+if N == 0 or counts != {"gallery": N, "probe": N} or duplicates or invalid:
+    raise ValueError(f"Expected {N} finite feature rows per role, without duplicate keys.")
 if features.filter(F.col("SEQN").isNull()).count():
     raise ValueError("Missing participant IDs.")
 probe = features.filter(F.col("role") == "probe")
@@ -78,8 +78,8 @@ if probe.select("SEQN").join(gallery.select(F.col("gallery_SEQN").alias("SEQN"))
     raise ValueError("Probe and gallery participant sets differ.")
 
 baseline = spark.read.parquet(MATCH_DIR).select("SEQN", "matched_SEQN", "correct", "d1", "d2").cache()
-if baseline.count() != 2407 or baseline.select("SEQN").distinct().count() != 2407:
-    raise ValueError("Expected 2407 unique Stage 7 results.")
+if baseline.count() != N or baseline.select("SEQN").distinct().count() != N:
+    raise ValueError(f"Expected {N} unique Stage 7 results.")
 if probe.select("SEQN").join(baseline.select("SEQN"), on=["SEQN"], how="left_anti").count():
     raise ValueError("Stage 7 and streaming participant sets differ.")
 
@@ -90,7 +90,7 @@ digest = hashlib.sha256()
 for table, order in [(features, ["SEQN", "role"]), (baseline, ["SEQN"])]:
     for row_json in table.orderBy(*order).toJSON().toLocalIterator():
         digest.update(row_json.encode("utf-8") + b"\n")
-manifest = {"input_sha256": digest.hexdigest(), "participants": 2407,
+manifest = {"input_sha256": digest.hexdigest(), "participants": N,
     "feature_columns": feature_cols, "matching_version": "euclidean_113_id_tiebreak_v1"}
 manifest_path = RUN_DIR / "manifest.json"
 if manifest_path.exists():
@@ -247,8 +247,8 @@ if drained:
     output = spark.read.option("recursiveFileLookup", True).parquet(OUT_DIR.as_uri()).cache()
     n_rows = output.count()
     n_probes = output.select("SEQN").distinct().count()
-    if n_rows != 2407 or n_probes != 2407:
-        raise ValueError(f"Expected 2407 unique output probes; found {n_rows} rows, {n_probes} IDs.")
+    if n_rows != N or n_probes != N:
+        raise ValueError(f"Expected {N} unique output probes; found {n_rows} rows, {n_probes} IDs.")
     comparison = output.alias("stream").join(baseline.alias("batch"), on=["SEQN"], how="left")
     mismatches = comparison.filter((F.col("batch.matched_SEQN").isNull()) |
         (~F.col("stream.matched_SEQN").eqNullSafe(F.col("batch.matched_SEQN"))) |
@@ -280,7 +280,7 @@ if drained:
     summary.write.mode("overwrite").parquet((SUMMARY_DIR / "validation").as_uri())
     summary.coalesce(1).write.mode("overwrite").option("header", True).csv(
         (SUMMARY_DIR / "validation_csv").as_uri())
-    print("Probes processed (should be 2407):", n_probes)
+    print(f"Probes processed (should be {N}):", n_probes)
     print("Duplicate output rows (should be 0):", n_rows - n_probes)
     print("Streaming rank-1 accuracy: {:.4%}".format(accuracy))
     print("Batch rank-1 accuracy: {:.4%}".format(batch_accuracy))
@@ -295,6 +295,16 @@ if drained:
     print("Restart with the same command. Batch IDs prevent duplicate commits.")
     print("Keep landing files, checkpoint, output and manifest together; do not reset one alone.")
     print("This simulates arrivals of precomputed summaries, not live feature extraction.")
+
+    # Report-ready exports
+    cfg.export_csv(per_batch, "streaming_per_batch")
+    cfg.export_json({"probes_processed": n_probes, "output_rows": n_rows,
+        "streaming_rank1": accuracy, "batch_rank1": batch_accuracy,
+        "rank1_equal": accuracy == batch_accuracy, "disagreements": mismatches,
+        "nonempty_batches": n_batches, "files_per_trigger": FILES_PER_TRIGGER,
+        "max_d1_error": errors["d1_error"], "max_d2_error": errors["d2_error"]}, "streaming_summary")
+    cfg.record(probes_processed=n_probes, streaming_rank1=accuracy, batch_rank1=batch_accuracy,
+        disagreements=mismatches, nonempty_batches=n_batches)
     output.unpersist()
 
 gallery.unpersist()

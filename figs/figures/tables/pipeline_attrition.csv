@@ -1,0 +1,6 @@
+unit,step,count,share_of_first_step
+participant-days,Participant-days ingested,130186,1.0
+participant-days,Days kept (600+ valid wake minutes),90084,0.691963805631942
+participants,Participants ingested,14693,1.0
+participants,Participants with any valid day,14098,0.9595045259647451
+participants,Participants with 6 valid days (final N),11729,0.7982712856462261

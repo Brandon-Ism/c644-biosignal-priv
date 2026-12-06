@@ -6,7 +6,6 @@
 from pathlib import Path
 from time import perf_counter
 
-from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 from pyspark.ml import Pipeline
@@ -15,23 +14,20 @@ from pyspark.ml.classification import LogisticRegression, RandomForestClassifier
 from pyspark.ml.evaluation import MulticlassClassificationEvaluator, BinaryClassificationEvaluator
 from pyspark.ml.functions import vector_to_array
 
-spark = (SparkSession.builder
-    .appName("mllib")
-    .master("local[*]")
-    .config("spark.driver.memory", "8g")
-    .config("spark.local.dir", "/home/coder/biosig-priv/spark-tmp")
-    .config("spark.sql.shuffle.partitions", "32")
-    .getOrCreate())
-spark.sparkContext.setLogLevel("WARN")
+import biosig_run as cfg  # BIOSIG_RUN=sample (default) or full; see biosig_run.py
 
-DATA_DIR  = "file:///home/coder/biosig-priv/data"
-FEATURE_DIR = f"{DATA_DIR}/parquet_features"
-RAW_DIR   = f"{DATA_DIR}/parquet_features_raw"
-MATCH_DIR = f"{DATA_DIR}/parquet_match_results"
-OUT_DIR   = f"{DATA_DIR}/parquet_mllib"
-CSV_DIR   = f"{DATA_DIR}/csv_mllib"
-MODEL_DIR = f"{DATA_DIR}/mllib_models"
+spark = cfg.spark_session("mllib", memory=("8g", "24g"), partitions=("32", "200"))
+
+DATA_DIR  = cfg.DATA_DIR
+FEATURE_DIR = cfg.out("parquet_features")
+RAW_DIR   = cfg.out("parquet_features_raw")
+MATCH_DIR = cfg.out("parquet_match_results")
+OUT_DIR   = cfg.out("parquet_mllib")
+CSV_DIR   = cfg.out("csv_mllib")
+MODEL_DIR = cfg.out("mllib_models")
 SEED = 42
+PROBE_PARTITIONS = cfg.pick(32, 128)
+cfg.fresh(OUT_DIR, CSV_DIR, MODEL_DIR)
 
 for directory in [OUT_DIR, CSV_DIR, MODEL_DIR]:
     if Path(directory.removeprefix("file://")).exists():
@@ -64,12 +60,14 @@ def classification_metrics(predictions):
 # Part 1: approximate nearest neighbors on the original standardized features
 features = spark.read.parquet(FEATURE_DIR)
 role_counts = {r["role"]: r["count"] for r in features.groupBy("role").count().collect()}
+# Cohort size comes from the Stage 6 output (2,407 for the sample).
+N = features.select("SEQN").distinct().count()
 duplicates = features.groupBy("SEQN", "role").count().filter(F.col("count") != 1).count()
 invalid = features.select(F.greatest(*[
     (F.col(c).isNull() | F.isnan(c) | (F.abs(F.col(c)) == float("inf"))).cast("int")
     for c in feature_cols]).alias("invalid")).filter(F.col("invalid") == 1).count()
-if role_counts != {"gallery": 2407, "probe": 2407} or duplicates or invalid:
-    raise ValueError("Expected 2407 valid feature rows per role, with no duplicates or missing values.")
+if N == 0 or role_counts != {"gallery": N, "probe": N} or duplicates or invalid:
+    raise ValueError(f"Expected {N} valid feature rows per role, with no duplicates or missing values.")
 if features.filter(F.col("SEQN").isNull()).count():
     raise ValueError("Missing participant IDs.")
 
@@ -78,7 +76,7 @@ assembled = assembler.transform(features).cache()
 assembled.count()
 gallery = assembled.filter(F.col("role") == "gallery")
 probe = assembled.filter(F.col("role") == "probe")
-n_gallery, n_probe = 2407, 2407
+n_gallery, n_probe = N, N
 if probe.select("SEQN").join(gallery.select("SEQN"), on=["SEQN"], how="left_anti").count():
     raise ValueError("Probe and gallery participant IDs differ.")
 
@@ -88,14 +86,8 @@ probe_vectors = probe.select("SEQN", "features").cache()
 gallery_vectors.count()
 probe_vectors.count()
 
-# Use a radius larger than every possible pair distance (triangle inequality).
-# This leaves LSH hash collisions as the candidate filter, avoiding an arbitrary
-# distance cutoff that could exclude all candidates for distant probes.
-norms = assembled.select("role", F.sqrt(F.aggregate(
-    vector_to_array("features"), F.lit(0.0), lambda total, x: total + x * x)).alias("norm"))
-max_norms = {r["role"]: r["max_norm"] for r in norms.groupBy("role")
-    .agg(F.max("norm").alias("max_norm")).collect()}
-radius = max_norms["gallery"] + max_norms["probe"] + 1.0
+# LSH hash collisions are the only candidate filter: there is no distance cutoff
+# that could exclude all candidates for distant probes.
 
 print("Part 1: timing exact nearest-neighbor matching...", flush=True)
 start = perf_counter()
@@ -107,7 +99,7 @@ terms = [(F.col("p_" + c) - F.col("g_" + c)) ** 2 for c in feature_cols]
 while len(terms) > 1:
     terms = [terms[i] + terms[i + 1] if i + 1 < len(terms) else terms[i]
              for i in range(0, len(terms), 2)]
-exact_pairs = p.repartition(32, "probe_SEQN").crossJoin(F.broadcast(g)).select(
+exact_pairs = p.repartition(PROBE_PARTITIONS, "probe_SEQN").crossJoin(F.broadcast(g)).select(
     "probe_SEQN", "gallery_SEQN", F.sqrt(terms[0]).alias("distance"))
 # Only rank-1 is timed, using the same distance and ID tie break as Stage 7.
 exact = (exact_pairs.groupBy("probe_SEQN").agg(
@@ -122,7 +114,7 @@ exact_seconds = perf_counter() - start
 
 stage7 = spark.read.parquet(MATCH_DIR)
 if stage7.count() != n_probe or stage7.select("SEQN").distinct().count() != n_probe:
-    raise ValueError("Stage 7 results must contain 2407 unique probes.")
+    raise ValueError(f"Stage 7 results must contain {n_probe} unique probes.")
 comparison = exact.select("SEQN", F.col("matched_SEQN").alias("replayed_match")).join(
     stage7.select("SEQN", "matched_SEQN"), on=["SEQN"], how="left")
 disagreements = comparison.filter((F.col("matched_SEQN").isNull()) |
@@ -145,16 +137,32 @@ for bucket_length, hash_tables in lsh_settings:
     estimator = BucketedRandomProjectionLSH(inputCol="features", outputCol="hashes",
         bucketLength=bucket_length, numHashTables=hash_tables, seed=SEED)
     model = estimator.fit(gallery_vectors)
-    gallery_hashes = model.transform(gallery_vectors).cache()
-    probe_hashes = model.transform(probe_vectors).cache()
+
+    # After hashing, keep only (ID, hash table, bucket). approxSimilarityJoin carries both
+    # full feature vectors through its join and de-duplication; at full scale (~11.7k x 11.7k
+    # pairs) that spilled more scratch than the disk holds. The candidate rule is unchanged:
+    # a probe/gallery pair is a candidate if it shares a bucket in at least one hash table.
+    def buckets(vectors, id_name):
+        return (model.transform(vectors)
+            .select(F.col("SEQN").alias(id_name), F.posexplode("hashes").alias("hash_table", "hash"))
+            .select(id_name, "hash_table", vector_to_array("hash")[0].alias("bucket")))
+
+    gallery_hashes = buckets(gallery_vectors, "gallery_SEQN").cache()
+    probe_hashes = (buckets(probe_vectors, "probe_SEQN")
+        .repartition(PROBE_PARTITIONS, "probe_SEQN").cache())
     gallery_hashes.count()
     probe_hashes.count()
     index_seconds = perf_counter() - start
 
     query_start = perf_counter()
-    candidates = (model.approxSimilarityJoin(probe_hashes, gallery_hashes, radius, distCol="distance")
-        .select(F.col("datasetA.SEQN").alias("probe_SEQN"),
-            F.col("datasetB.SEQN").alias("gallery_SEQN"), "distance")
+    # Broadcasting the small gallery tables keeps pairs partitioned by probe, so the
+    # de-duplication and per-probe minimum need no shuffle. Distances use the same
+    # expression as the exact search above (and Stage 7).
+    candidates = (probe_hashes.join(F.broadcast(gallery_hashes), on=["hash_table", "bucket"])
+        .select("probe_SEQN", "gallery_SEQN").distinct()
+        .join(F.broadcast(p), on=["probe_SEQN"])
+        .join(F.broadcast(g), on=["gallery_SEQN"])
+        .select("probe_SEQN", "gallery_SEQN", F.sqrt(terms[0]).alias("distance"))
         .cache())
     n_candidates = candidates.count()
     best = (candidates.groupBy("probe_SEQN").agg(
@@ -217,8 +225,8 @@ assembled.unpersist()
 # held-out participants in preprocessing. Stage 6 raw features preserve the nulls.
 print("Part 2: preparing participant-disjoint gender classification...", flush=True)
 raw = spark.read.parquet(RAW_DIR).filter(F.col("role") == "gallery")
-if raw.count() != 2407 or raw.select("SEQN").distinct().count() != 2407:
-    raise ValueError("Expected one raw gallery feature row for each of 2407 participants.")
+if raw.count() != N or raw.select("SEQN").distinct().count() != N:
+    raise ValueError(f"Expected one raw gallery feature row for each of {N} participants.")
 if raw.filter((F.col("SEQN").isNull()) | (F.col("gender").isNull()) |
     (~F.col("gender").isin("Female", "Male"))).count():
     raise ValueError("Missing IDs or unexpected gender labels in raw features.")
@@ -248,7 +256,7 @@ train = assigned.filter(F.col("split") == "train")
 test = assigned.filter(F.col("split") == "test")
 n_train, n_test = train.count(), test.count()
 overlap = train.select("SEQN").join(test.select("SEQN"), on=["SEQN"], how="inner").count()
-if overlap or n_train + n_test != 2407:
+if overlap or n_train + n_test != N:
     raise ValueError("Invalid participant split or overlapping train/test IDs.")
 if train.select("label").distinct().count() != 2 or test.select("label").distinct().count() != 2:
     raise ValueError("Both gender classes must be present in train and test for ROC AUC.")
@@ -341,6 +349,19 @@ print("Confusion matrices (only observed cells shown):")
 confusion.orderBy("model", "label", "prediction").show(20, truncate=False)
 print("Wrote metrics and predictions:", OUT_DIR, "and", CSV_DIR)
 print("Wrote fitted MLlib models:", MODEL_DIR)
+
+# Surface the headline tables as single named CSV files for the report.
+# Read back the written tables so lazy plans are not recomputed.
+cfg.export_csv(spark.read.parquet(f"{OUT_DIR}/gender_metrics"), "mllib_gender_metrics")
+cfg.export_csv(spark.read.parquet(f"{OUT_DIR}/matching_metrics"), "mllib_matching_metrics")
+cfg.export_csv(spark.read.parquet(f"{OUT_DIR}/gender_confusion").orderBy("model", "label", "prediction"),
+    "mllib_gender_confusion")
+gender = {r[0]: r for r in metric_rows}
+cfg.record(participants=N, n_train=n_train, n_test=n_test, exact_seconds=exact_seconds,
+    gender_metrics={name: dict(zip(["accuracy", "precision_weighted", "recall_weighted",
+        "f1_weighted", "auc"], row[3:8])) for name, row in gender.items()},
+    matching_metrics={r[0]: {"rank1_accuracy": r[6], "coverage": r[7],
+        "exact_neighbor_agreement": r[8], "total_seconds": r[13]} for r in match_rows})
 
 for table in cached_predictions:
     table.unpersist()

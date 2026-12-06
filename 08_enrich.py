@@ -3,21 +3,17 @@
 # join, so the demographic control has what it needs later
 # Reads the curated data; writes parquet_enriched, still partitioned by cycle.
 
-from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.functions import broadcast
 
-spark = (SparkSession.builder
-    .appName("enrich")
-    .master("local[*]")
-    .config("spark.driver.memory", "8g")
-    .config("spark.local.dir", "/home/coder/biosig-priv/spark-tmp")
-    .getOrCreate())
-spark.sparkContext.setLogLevel("WARN")
+import biosig_run as cfg  # BIOSIG_RUN=sample (default) or full; see biosig_run.py
 
-DATA_DIR    = "file:///home/coder/biosig-priv/data"
-CURATED_DIR = "file:///home/coder/biosig-priv/data/parquet_curated"
-OUT_DIR     = "file:///home/coder/biosig-priv/data/parquet_enriched"
+spark = cfg.spark_session("enrich", memory=("8g", "16g"), partitions=(None, 600))
+
+DATA_DIR    = cfg.DATA_DIR
+CURATED_DIR = cfg.out("parquet_curated")
+OUT_DIR     = cfg.out("parquet_enriched")
+cfg.fresh(OUT_DIR)
 
 # The small dimension table: one row per participant, just age + gender
 subjects = (spark.read
@@ -50,7 +46,10 @@ print("Wrote enriched data.")
 
 # Confirm nothing was lost or duplicated, and the new columns look right
 out = spark.read.parquet(OUT_DIR)
-print("Row count:", out.count())
+enriched_rows = out.count()
+print("Row count:", enriched_rows)
+cfg.record(enriched_minute_rows=enriched_rows,
+    missing_gender_rows=out.filter(F.col("gender").isNull()).count())
 print("Distinct genders:", [r["gender"] for r in out.select("gender").distinct().collect()])
 out.select(F.min("age").alias("min_age"), F.max("age").alias("max_age")).show()
 

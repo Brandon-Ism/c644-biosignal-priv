@@ -3,30 +3,27 @@
 # Uses the same 113 features and Euclidean distance as Stages 6 and 7.
 # Minute controls also need parquet_split; preprocessing uses the saved parameters.
 
-from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 from pyspark import StorageLevel
 from pathlib import Path
 
-spark = (SparkSession.builder
-    .appName("controls")
-    .master("local[*]")
-    .config("spark.driver.memory", "8g")
-    .config("spark.local.dir", "/home/coder/biosig-priv/spark-tmp")
-    .config("spark.sql.shuffle.partitions", "32")
-    .getOrCreate())
-spark.sparkContext.setLogLevel("WARN")
+import biosig_run as cfg  # BIOSIG_RUN=sample (default) or full; see biosig_run.py
 
-DATA_DIR    = "file:///home/coder/biosig-priv/data"
-FEATURE_DIR = f"{DATA_DIR}/parquet_features"
-MATCH_DIR   = f"{DATA_DIR}/parquet_match_results"
-SPLIT_DIR   = f"{DATA_DIR}/parquet_split"
-PARAM_DIR   = f"{DATA_DIR}/parquet_features_parameters"
-OUT_DIR     = f"{DATA_DIR}/parquet_controls"
-CSV_DIR     = f"{DATA_DIR}/csv_controls"
+spark = cfg.spark_session("controls", memory=("8g", "44g"), partitions=("32", "600"))
+
+DATA_DIR    = cfg.DATA_DIR
+FEATURE_DIR = cfg.out("parquet_features")
+MATCH_DIR   = cfg.out("parquet_match_results")
+SPLIT_DIR   = cfg.out("parquet_split")
+PARAM_DIR   = cfg.out("parquet_features_parameters")
+OUT_DIR     = cfg.out("parquet_controls")
+CSV_DIR     = cfg.out("csv_controls")
+PROBE_PARTITIONS = cfg.pick(32, 128)
 
 # Stop before expensive work if a previous run already created these outputs.
+# A suffixed run (BIOSIG_RUN=full) with --fresh / BIOSIG_FRESH=1 deletes them first.
+cfg.fresh(OUT_DIR, CSV_DIR)
 for directory in [OUT_DIR, CSV_DIR]:
     if Path(directory.removeprefix("file://")).exists():
         raise FileExistsError(f"Output exists: {directory}. Choose new OUT_DIR and CSV_DIR values.")
@@ -213,7 +210,7 @@ def match_probes(df, stratified=False):
     p = (df.filter(F.col("role") == "probe").select(
         F.col("SEQN").alias("probe_SEQN"), *group_cols,
         *[F.col(c).alias("p_" + c) for c in feature_cols])
-        .repartition(32, "probe_SEQN"))
+        .repartition(PROBE_PARTITIONS, "probe_SEQN"))
     g = df.filter(F.col("role") == "gallery").select(
         F.col("SEQN").alias("gallery_SEQN"), *group_cols,
         *[F.col(c).alias("g_" + c) for c in feature_cols])
@@ -238,8 +235,8 @@ def score(matches):
         F.sum(F.col("correct").cast("long")).alias("correct"),
         F.avg(1.0 / F.col("n_candidates")).alias("chance"),
         F.avg("n_candidates").alias("mean_candidates")).first()
-    if result["n"] != 2407:
-        raise ValueError(f"Expected 2407 evaluated probes, found {result['n']}")
+    if result["n"] != N:
+        raise ValueError(f"Expected {N} evaluated probes, found {result['n']}")
     return result["n"], result["correct"], result["correct"] / result["n"], result["chance"], result["mean_candidates"]
 
 
@@ -257,7 +254,10 @@ def write_summary(df, name):
 
 # Read the original results and check that the control cohort is unchanged
 features = spark.read.parquet(FEATURE_DIR).cache()
-check_features(features, {"gallery": 2407, "probe": 2407})
+# Cohort size comes from the Stage 6 output (2,407 for the sample).
+N = features.select("SEQN").distinct().count()
+print("Participants in the control cohort:", N, flush=True)
+check_features(features, {"gallery": N, "probe": N})
 if features.filter(F.col("SEQN").isNull()).count():
     raise ValueError("Missing participant IDs in the feature table.")
 people = features.filter(F.col("role") == "probe").select("SEQN", "age", "gender")
@@ -266,8 +266,8 @@ if people.select("SEQN").join(gallery_ids, on=["SEQN"], how="left_anti").count()
     raise ValueError("Probe and gallery participant sets differ.")
 
 baseline = spark.read.parquet(MATCH_DIR)
-if baseline.count() != 2407 or baseline.select("SEQN").distinct().count() != 2407:
-    raise ValueError("Expected 2407 unique baseline probe results.")
+if baseline.count() != N or baseline.select("SEQN").distinct().count() != N:
+    raise ValueError(f"Expected {N} unique baseline probe results.")
 if people.select("SEQN").join(baseline.select("SEQN"), on=["SEQN"], how="left_anti").count():
     raise ValueError("Baseline results do not cover the feature-table participants.")
 if baseline.filter((F.col("correct").isNull()) | (F.col("matched_SEQN").isNull()) |
@@ -287,8 +287,8 @@ original_days = split.select("SEQN", "PAXDAYM", "role").distinct().cache()
 if original_days.groupBy("SEQN", "PAXDAYM").count().filter(F.col("count") != 1).count():
     raise ValueError("A day is assigned to both roles.")
 day_counts = original_days.groupBy(*keys).count()
-if (day_counts.count() != 4814 or day_counts.filter(F.col("count") != 3).count() or
-        original_days.select("SEQN").distinct().count() != 2407):
+if (day_counts.count() != 2 * N or day_counts.filter(F.col("count") != 3).count() or
+        original_days.select("SEQN").distinct().count() != N):
     raise ValueError("Expected three gallery and three probe days per participant.")
 
 # Recompute the original features once to check that this copy of the extraction
@@ -296,7 +296,7 @@ if (day_counts.count() != 4814 or day_counts.filter(F.col("count") != 3).count()
 print("Checking original feature extraction and baseline matching...", flush=True)
 original_raw = extract_features(split)
 original_scaled = apply_parameters(original_raw, parameter_rows).cache()
-check_features(original_scaled, {"gallery": 2407, "probe": 2407})
+check_features(original_scaled, {"gallery": N, "probe": N})
 comparison = original_scaled.alias("new").join(features.alias("old"), on=keys, how="inner")
 feature_error = comparison.select(F.greatest(*[
     F.abs(F.col("new." + c) - F.col("old." + c)) for c in feature_cols
@@ -335,7 +335,7 @@ if stratified.filter((F.col("age_band").isNull()) | (F.col("gender").isNull()) |
     (~F.col("gender").isin("Male", "Female")) |
     (F.col("age") != F.floor("age"))).count():
     raise ValueError("Missing/unexpected age or gender; define strata for these values before proceeding.")
-if features.select("SEQN", "age", "gender").distinct().count() != 2407:
+if features.select("SEQN", "age", "gender").distinct().count() != N:
     raise ValueError("Gallery and probe demographics differ for the same participant.")
 stratum_sizes = (stratified.filter(F.col("role") == "gallery")
     .groupBy("age_band", "gender").count().withColumnRenamed("count", "gallery_size"))
@@ -386,7 +386,7 @@ if shuffle_audit["moved_rows"] == 0:
     raise ValueError("Shuffling did not move any minute records.")
 shuffled_raw = extract_features(shuffled_minutes)
 shuffled_scaled = apply_parameters(shuffled_raw, parameter_rows).cache()
-check_features(shuffled_scaled, {"probe": 2407})
+check_features(shuffled_scaled, {"probe": N})
 
 # Verify value preservation with counts and sums for each participant.
 # The one-to-one permutation itself preserves the full multiset of joint minute records.
@@ -458,7 +458,7 @@ for seed in SPLIT_SEEDS:
         .persist(StorageLevel.DISK_ONLY))
     alternate_raw = extract_features(alternate_minutes)
     alternate_features, alternate_parameters = fit_features(alternate_raw)
-    check_features(alternate_features, {"gallery": 2407, "probe": 2407})
+    check_features(alternate_features, {"gallery": N, "probe": N})
     split_score = score(match_probes(alternate_features))
     split_missing = sleep_missing(alternate_raw)
     run_rows.append(("alternative_split", seed, *split_score, split_missing))
@@ -490,7 +490,7 @@ overview = spark.createDataFrame([
     ("baseline", baseline_score[2], baseline_score[2], baseline_score[3]),
     ("within_stratum", within_score[2], within_score[2], within_score[3]),
     ("shuffled_probe", shuffled_score[2], shuffled_score[2], shuffled_score[3]),
-    ("split_stability", min(stability_scores), max(stability_scores), 1 / 2407)],
+    ("split_stability", min(stability_scores), max(stability_scores), 1 / N)],
     "control string, rank1_min double, rank1_max double, chance double")
 write_summary(overview, "overview")
 
@@ -510,6 +510,15 @@ print("Shuffling preserves activity distributions, so residual accuracy need not
 print("The split range is descriptive, not a confidence interval; complete-night coverage can change.")
 print("All controls retain the original sleep features and their imputation limitation.")
 print("Wrote control summaries:", OUT_DIR, "and", CSV_DIR)
+
+# Surface the headline tables as single named CSV files for the report
+cfg.export_csv(overview, "controls_overview")
+# Read the written table: strata_summary itself is lazy and would rerun the stratified matching.
+cfg.export_csv(spark.read.parquet(f"{OUT_DIR}/strata").orderBy("age_band", "gender"), "controls_strata")
+cfg.export_csv(runs.orderBy("experiment", "seed"), "controls_runs")
+cfg.record(participants=N, baseline_rank1=baseline_score[2], within_stratum_rank1=within_score[2],
+    within_stratum_chance=within_score[3], shuffled_rank1=shuffled_score[2],
+    split_rank1_min=min(stability_scores), split_rank1_max=max(stability_scores), chance=1 / N)
 
 features.unpersist()
 original_days.unpersist()

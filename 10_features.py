@@ -2,22 +2,18 @@
 # days into one row of features for matching later.
 # Reads parquet_split; writes 113 standardized features plus age, gender and cycle.
 
-from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 
-spark = (SparkSession.builder
-    .appName("features")
-    .master("local[*]")
-    .config("spark.driver.memory", "20g")
-    .config("spark.local.dir", "/home/coder/biosig-priv/spark-tmp")
-    .getOrCreate())
-spark.sparkContext.setLogLevel("WARN")
+import biosig_run as cfg  # BIOSIG_RUN=sample (default) or full; see biosig_run.py
 
-SPLIT_DIR  = "file:///home/coder/biosig-priv/data/parquet_split"
-OUT_DIR    = "file:///home/coder/biosig-priv/data/parquet_features"
-RAW_DIR    = "file:///home/coder/biosig-priv/data/parquet_features_raw"
-PARAM_DIR  = "file:///home/coder/biosig-priv/data/parquet_features_parameters"
+spark = cfg.spark_session("features", memory=("20g", "44g"), partitions=(None, 600))
+
+SPLIT_DIR  = cfg.out("parquet_split")
+OUT_DIR    = cfg.out("parquet_features")
+RAW_DIR    = cfg.out("parquet_features_raw")
+PARAM_DIR  = cfg.out("parquet_features_parameters")
+cfg.fresh(OUT_DIR, RAW_DIR, PARAM_DIR)
 
 split = spark.read.parquet(SPLIT_DIR)
 keys = ["SEQN", "role"]
@@ -155,14 +151,16 @@ parameters = spark.createDataFrame(parameter_rows,
     "feature_index int, feature string, gallery_fill double, probe_fill double, "
     "gallery_mean double, scale double, constant boolean")
 
-# Check the sample before writing. Demographics must not duplicate feature rows.
+# Check the cohort before writing. Demographics must not duplicate feature rows.
+# The cohort size comes from the data (2,407 for the sample), not a fixed number.
 n_people = raw.select("SEQN").distinct().count()
 n_rows = raw.count()
 duplicate_keys = raw.groupBy(*keys).count().filter(F.col("count") != 1).count()
 role_counts = {r["role"]: r["count"] for r in raw.groupBy("role").count().collect()}
-if (n_people != 2407 or n_rows != 4814 or duplicate_keys != 0 or
-        role_counts != {"gallery": 2407, "probe": 2407}):
-    raise ValueError("Expected one gallery and one probe row for each of 2,407 participants.")
+if (n_people == 0 or n_rows != 2 * n_people or duplicate_keys != 0 or
+        role_counts != {"gallery": n_people, "probe": n_people}):
+    raise ValueError(f"Expected one gallery and one probe row for each of {n_people:,} participants; "
+                     f"found {n_rows} rows, roles={role_counts}, duplicate keys={duplicate_keys}.")
 
 null_counts = raw.agg(*[
     F.sum(F.col(c).isNull().cast("int")).alias(c) for c in feature_cols]).first().asDict()
@@ -198,7 +196,8 @@ print("Wrote feature data and preprocessing parameters.")
 # Verify the written output
 out = spark.read.parquet(OUT_DIR)
 print("Participants in analysis set:", n_people)
-print("Feature rows (should be 4814):", out.count())
+feature_rows = out.count()
+print(f"Feature rows (should be {2 * n_people}):", feature_rows)
 print("Feature columns (96 diurnal, 9 activity, 8 sleep):", len(feature_cols))
 print("All-null feature columns:", len(all_null))
 print("Missing feature values imputed:", sum(null_counts.values()))
@@ -207,6 +206,9 @@ print("Rows with missing or nonfinite standardized features:", invalid)
 print("Largest absolute gallery mean (should be near 0):", max_mean)
 print("Largest gallery std error, excluding constants (should be near 0):", max_std_error)
 print("Gallery and probe features use the same code path.")
+cfg.record(participants=n_people, feature_rows=feature_rows, chance=1 / n_people,
+    feature_columns=len(feature_cols), missing_values_imputed=sum(null_counts.values()),
+    constant_gallery_features=sum(r[-1] for r in parameter_rows))
 
 print("Observed sleep nights per participant-half:")
 (raw.groupBy(F.coalesce("sleep_nights", F.lit(0)).alias("sleep_nights"))

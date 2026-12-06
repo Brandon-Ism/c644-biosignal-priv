@@ -1,0 +1,47 @@
+{
+  "entries": [
+    {
+      "number": 23,
+      "file": "23_gender_metrics.png",
+      "caption": "Accuracy, support-weighted F1 and ROC AUC for predicting recorded gender from the 113 features of one gallery half per participant, with an 80/20 participant split and preprocessing fitted on training participants only. The majority baseline always predicts the training majority class; the dotted line marks 0.5.",
+      "source": "results_full/mllib_gender_metrics.csv",
+      "key_number": "random forest accuracy 0.606, AUC 0.647"
+    },
+    {
+      "number": 24,
+      "file": "24_confusion_matrices.png",
+      "caption": "Counts of held-out participants by recorded and predicted gender; percentages are within each recorded class (row), and cell shading follows the row percentage.",
+      "source": "results_full/mllib_gender_confusion.csv",
+      "key_number": "random forest correct: 851 female, 571 male of 2,346"
+    },
+    {
+      "number": 25,
+      "file": "25_roc_curves.png",
+      "caption": "ROC curves from the predicted probability of the male class for each held-out participant. AUC values recomputed from these scores match the stored metrics.",
+      "source": "data/parquet_mllib_full/gender_predictions, results_full/mllib_gender_metrics.csv",
+      "key_number": "AUC 0.637 (logistic) and 0.647 (forest)"
+    },
+    {
+      "number": 26,
+      "file": "26_rf_feature_importance.png",
+      "caption": "The 20 most important of the 113 features in the gender random forest, mapped from vector index to the Stage 6 feature order. Diurnal labels give the start of the 15-minute bin. 26_rf_importance_by_group.png sums importance by feature group.",
+      "source": "mllib_models_full/random_forest, parquet_features_parameters_full (via figures/cache/rf_importances.csv)",
+      "key_number": "top feature activity_p95 (0.0460); activity group total 0.17"
+    },
+    {
+      "number": 27,
+      "file": "27_exact_vs_lsh.png",
+      "caption": "Rank-1 accuracy (left) and total time including hashing (right) for exact matching and two fixed LSH settings over the same probes and gallery. On this single machine, LSH is not faster than the broadcast exact search.",
+      "source": "results_full/mllib_matching_metrics.csv",
+      "key_number": "exact 2.94% in 39 s; best LSH 2.91% in 82 s"
+    },
+    {
+      "number": 28,
+      "file": "28_lsh_candidates_vs_agreement.png",
+      "caption": "Average number of gallery entries each probe is compared with, against the share of probes whose LSH nearest neighbor is the same as the exact one. More candidates buy more agreement.",
+      "source": "results_full/mllib_matching_metrics.csv",
+      "key_number": "LSH (bucket 0.5, 3 tables): 4,272 candidates, 63.0%; LSH (bucket 1, 5 tables): 9,229 candidates, 96.5%"
+    }
+  ],
+  "skipped": []
+}
