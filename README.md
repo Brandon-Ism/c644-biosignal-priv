@@ -27,7 +27,7 @@ The commands below assume that all numbered Python scripts, `biosig_run.py`, `in
 | Path | Contents |
 | --- | --- |
 | `src/` | Pipeline stages, shared run configuration, and shell scripts |
-| `src/figures_src/` | Figure generation scripts |
+| `figures_src/` | Figure generation scripts |
 | `figs/` | Figures and summary tables included in the repository |
 | `logs/` | Pipeline run logs |
 
