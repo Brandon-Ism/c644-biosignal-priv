@@ -36,13 +36,16 @@ The commands below assume that all numbered Python scripts, `biosig_run.py`, `in
 
 The scripts use `/home/coder/biosig-priv` for data and Spark scratch space. Place the repository there or update the paths in the scripts for your environment. The full-run shell script also reads a numeric Linux cgroup v2 memory limit from `/sys/fs/cgroup/memory.max`.
 
-Use Python 3.9 or later and Java 17. On Debian or Ubuntu, `bash src/install_jdk.sh` installs the Java runtime. From the repository root, create the virtual environment used by the runner.
+Use Python 3.9 or later and Java 17. On Debian or Ubuntu, `bash src/install_jdk.sh` installs the Java runtime. From the repository root, create and activate an environment using `requirements.txt` (or install into your preferred virtual or Conda environment), then create the required directories:
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install pyspark numpy pandas pyarrow matplotlib
+python3 -m venv env
+source env/bin/activate
+pip install -r requirements.txt
 mkdir -p data spark-tmp
 ```
+
+> **Note:** Make sure your environment is activated before running the pipeline scripts below (or set `PY` in `src/run_full_pipeline.sh` to point to the environment's Python executable).
 
 The ingest and sample scripts each request a `40g` Spark driver heap. The cleaning stage requests `60g` in sample and check mode and `44g` in full mode. Plan for disk space for the unpacked CSVs, intermediate Parquet files, and Spark shuffle files.
 
@@ -76,8 +79,8 @@ The ingest script expects the following filenames directly under `data/`.
 Convert the CSV grids to Parquet once. Run the second command if you also want the 3,000-participant development sample.
 
 ```bash
-.venv/bin/python src/01_csv_to_parquet.py
-.venv/bin/python src/02_make_subsample.py
+python src/01_csv_to_parquet.py
+python src/02_make_subsample.py
 ```
 
 ### Sample run
@@ -89,7 +92,7 @@ Run the main stages in order. The sample run writes to unsuffixed paths under `d
   set -e
   for stage in 04_cleanse 06_curate 08_enrich 09_split 10_features \
                11_match 12_controls 13_mllib 14_streaming; do
-    BIOSIG_RUN=sample .venv/bin/python "src/${stage}.py"
+    BIOSIG_RUN=sample python "src/${stage}.py"
   done
 )
 ```
@@ -107,7 +110,6 @@ Apply the helper path to the `note` and `prune` calls too. Keep `biosig_run.py` 
 This run uses the full Parquet grids from the ingest step. The runner stops at the first failed stage and writes summary CSV and JSON files to `data/results_full/`.
 
 ```bash
-mkdir -p logs
 log="logs/full_run_$(date +%Y%m%d_%H%M%S).log"
 (
   set -o pipefail
@@ -136,7 +138,7 @@ After moving the figure scripts, update the source-file scan in `src/figures_src
 To rebuild the report and slide figures, keep the outputs from both the sample and full runs and the full-run logs. The generator writes to `figures/` at the repository root.
 
 ```bash
-.venv/bin/python src/figures_src/make_all_figures.py
+.venv/bin/python figures_src/make_all_figures.py
 ```
 
 Add `--force` to rebuild the cached Spark aggregates used by the plots.

@@ -36,7 +36,7 @@ declare -A PRUNE_AFTER=(
 echo "========== PIPELINE START run=${BIOSIG_RUN} fresh=${BIOSIG_FRESH} prune=${BIOSIG_PRUNE} start_at=${START_AT:-04_cleanse} $(date -Is) =========="
 echo "container memory limit: $(( $(cat /sys/fs/cgroup/memory.max) / 1024 / 1024 / 1024 )) GiB"
 df -h /home/coder | tail -1
-$PY biosig_run.py note "pipeline_started=$(date -Is)" "log=${BIOSIG_LOG:-unknown}"
+$PY src/biosig_run.py note "pipeline_started=$(date -Is)" "log=${BIOSIG_LOG:-unknown}"
 
 started=0
 [[ -z "$START_AT" ]] && started=1
@@ -46,12 +46,11 @@ for s in $STAGES; do
   fi
   rm -rf "spark-tmp/${BIOSIG_RUN:?}/"*   # scratch from a crashed earlier attempt
   echo "========== START ${s} $(date -Is) =========="
-  $PY biosig_run.py exec "${s}" -- $PY "${s}.py" || { echo "FAILED at ${s} $(date -Is)"; df -h /home/coder | tail -1; exit 1; }
-  echo "========== END   ${s} $(date -Is) =========="
+  $PY src/biosig_run.py exec "${s}" -- $PY "src/${s}.py" || { echo "FAILED at ${s} $(date -Is)"; df -h /home/coder | tail -1; exit 1; }  echo "========== END   ${s} $(date -Is) =========="
   if [[ "$BIOSIG_PRUNE" == "1" && -n "${PRUNE_AFTER[$s]:-}" ]]; then
     for d in ${PRUNE_AFTER[$s]}; do
       before=$(du -sh "data/${d}${SFX}" 2>/dev/null | cut -f1 || true)
-      $PY biosig_run.py prune "${d}"
+      $PY src/biosig_run.py prune "${d}"
       echo "pruned data/${d}${SFX} (${before:-absent})"
     done
   fi
@@ -59,6 +58,6 @@ for s in $STAGES; do
 done
 rm -rf "spark-tmp/${BIOSIG_RUN:?}/"*
 
-$PY biosig_run.py note "pipeline_completed=$(date -Is)"
+$PY src/biosig_run.py note "pipeline_completed=$(date -Is)"
 echo "Results:"; ls -la "data/results${SFX}"
 echo "========== PIPELINE COMPLETE $(date -Is) =========="
